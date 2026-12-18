@@ -17,6 +17,7 @@ for attr in [
     "boiler_fired",
     "boiler_flow_t",
     "boiler_flow_t_set",
+    "boiler_fire_t",
     "hc_flow_t",
     "hc_flow_t_set",
     "hc_pumping",
@@ -28,9 +29,10 @@ for attr in [
     print(attr, "=", getattr(p, attr))
 
 # p.readonly = False
-print("temp_heat:", p._data["hk1"]["temp_heat"])
+print("room_t_set - hk1.temp_heat:", p._data["hk1"]["temp_heat"])
 p.room_t_set -= 0.1
-print("temp_heat:", p._data["hk1"]["temp_heat"])
+print("room_t_set - hk1.temp_heat:", p._data["hk1"]["temp_heat"])
+print("boiler_fire_t: pe1.L_frt_temp_act", p._data["pe1"]["L_frt_temp_act"])
 print("Set operation mode to HEATING")
 p.hc_op_mode = OpMode.HEATING
 sleep(2)

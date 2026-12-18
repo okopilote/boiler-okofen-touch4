@@ -15,5 +15,5 @@ class AmbiantSensor(AbstractTemperatureSensor):
     @property
     def temperature(self):
         # Refresh then return value
-        self._touch.load_data("room_t")
+        self._touch.load_data("hk1.L_roomtemp_act")
         return self._touch.room_t

@@ -76,7 +76,7 @@ class MyHandler(BaseHTTPRequestHandler):
         body = data.encode(encoding="ISO-8859-1")
         self.send_response_only(200)
         self.send_header("Date", self.date_time_string())
-        self.send_header("Content-length", len(body))
+        self.send_header("Content-length", str(len(body)))
         self.end_headers()
         if data:
             self.wfile.write(body)
@@ -91,9 +91,9 @@ class MyHandler(BaseHTTPRequestHandler):
 
 
 def run(server_class=HTTPServer):
-    print("Start mocked Oekofen JSON interface V4.00b on 0.0.0.0:3938")
-    server_address = ("", 3938)
-    httpd = server_class(server_address, MyHandler)
+    address, port = "0.0.0.0", 3938
+    print(f"Start mocked Oekofen JSON interface V4.00b on {address}:{port}")
+    httpd = server_class((address, port), MyHandler)
     httpd.serve_forever()
 
 
