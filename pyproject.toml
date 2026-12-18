@@ -28,7 +28,7 @@ classifiers = [
 ]
 dependencies = [
   "requests~=2.22.0",
-  "okopilote.devices.common~=0.0.2",
+  "okopilote.devices.common~=0.0.10",
 ]
 
 [tool.hatch.build.targets.wheel]

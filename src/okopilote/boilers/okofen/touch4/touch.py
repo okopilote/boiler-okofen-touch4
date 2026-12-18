@@ -18,6 +18,10 @@ class TouchError(Exception):
     """Generic parent exception for Pelletronic errors."""
 
 
+class TouchErrorNoData(TouchError):
+    """The requested data has not been retrieved from Pelletronic."""
+
+
 class OpMode(Enum):
     """Constants for operation modes."""
 
@@ -38,8 +42,110 @@ class Touch:
         self._meta = {}
         self._data = {}
         self._session = requests.Session()
-        # Query and store meta data
+        # Query and store metadata
         self._load_meta()
+
+    @property
+    def boiler_fire_t(self):
+        """Temperature of the fire in the boiler."""
+        return self._get("pe1", "L_frt_temp_act")
+
+    @property
+    def boiler_fired(self):
+        """Whether boiler fire is on or off."""
+        return self._get("pe1", "L_state") in [1, 2, 3, 4]
+
+    @property
+    def boiler_flow_t(self):
+        """Temperature of the flow in the boiler circuit."""
+        return self._get("pe1", "L_temp_act")
+
+    @property
+    def boiler_flow_t_set(self):
+        """Temperature setpoint of the flow in the boiler circuit."""
+        return self._get("pe1", "L_temp_set")
+
+    @property
+    def hc_flow_t(self):
+        """Temperature of the flow in the heating circuit."""
+        return self._get("hk1", "L_flowtemp_act")
+
+    @property
+    def hc_flow_t_set(self):
+        """Temperature setpoint of the flow in the heating circuit."""
+        return self._get("hk1", "L_flowtemp_set")
+
+    @property
+    def hc_op_mode(self):
+        """Operation mode of the heating system."""
+        return OpMode(self._get("hk1", "mode_auto"))
+
+    @hc_op_mode.setter
+    def hc_op_mode(self, mode):
+        self._set("hk1", "mode_auto", mode.value)
+
+    @property
+    def hc_pumping(self):
+        """Whether the water circulator of the heating circuit is running."""
+        return self._get("hk1", "L_pump") == 1
+
+    @property
+    def room_t(self):
+        """Temperature of the room."""
+        return self._get("hk1", "L_roomtemp_act")
+
+    @property
+    def room_t_set(self):
+        """Temperature setpoint of the room."""
+        return self._get("hk1", "temp_heat")
+
+    @room_t_set.setter
+    def room_t_set(self, value):
+        self._set("hk1", "temp_heat", value)
+
+    @property
+    def room_t_set_override(self):
+        """Override of the temperature setpoint of the room."""
+        return self._get("hk1", "remote_override")
+
+    @room_t_set_override.setter
+    def room_t_set_override(self, value):
+        self._set("hk1", "remote_override", value)
+
+    def load_data(self, attribute="all"):
+        """Query attribute or all data from Touch and cache them."""
+
+        logger.debug(f"Load {attribute} data from Touch")
+        data = self._request_touch(attribute)
+        self._data.update(data)
+
+    def dump(self):
+        """Dump internal state as JSON"""
+
+        dump = {k: v for k, v in vars(self).items() if not k.startswith("_")}
+        dump["livedata"] = {}
+        for k in (
+            "boiler_fire_t",
+            "boiler_fired",
+            "boiler_flow_t",
+            "boiler_flow_t_set",
+            "hc_flow_t",
+            "hc_flow_t_set",
+            "hc_op_mode",
+            "hc_pumping",
+            "room_t",
+            "room_t_set",
+            "room_t_set_override",
+        ):
+            try:
+                dump["livedata"][k] = getattr(self, k)
+            except TouchErrorNoData:
+                dump["livedata"][k] = None
+
+        return dump
+
+    def room_t_set_round(self, value):
+        return self._round("hk1", "temp_heat", value)
 
     def _request_touch(self, res, to_json=True, _allow_recursion=True):
         """
@@ -75,12 +181,12 @@ class Touch:
             return r.text
 
     def _load_meta(self):
-        """Query meta data from Touch and store them."""
+        """Query metadata from Touch and store them."""
 
         logger.debug("Load meta data from Touch")
         req = requests.Request("GET", urljoin(self.api_url, "all") + "?")
 
-        # Meta data are queried by ending URL paths with "?" but the char is
+        # Metadata are queried by ending URL paths with "?" but the char is
         # stripped by several modules like urllib and requests. So we need a
         # hack to restore the "?" before requests send the HTTP packet.
         class MyPreparedRequest(requests.PreparedRequest):
@@ -126,12 +232,24 @@ class Touch:
             value = self._data[device][attr]
             meta = self._meta[device][attr]
         except KeyError:
-            raise TouchError(f'"{device}.{attr}" not found in cache/meta')
-        # If a factor exist, apply it to value
+            raise TouchErrorNoData(f'"{device}.{attr}" not found in cache/meta')
+        # If a factor exist, apply it to value and round accordingly
         try:
-            return value * meta["factor"]
+            factor = meta["factor"]
         except KeyError:
             return value
+        else:
+            return round(value * factor, -math.floor(math.log10(factor)))
+
+    def _round(self, dev, attr, value):
+        """Round value with the same precision as the attribute."""
+        try:
+            factor = self._meta[dev][attr]["factor"]
+        except KeyError:
+            logging.warning(f"Rounding is irrelevant for {dev}.{attr}")
+            return value
+        else:
+            return round(value, -math.floor(math.log10(factor)))
 
     def _set(self, device, attr, value):
         """Set a Touch setting value."""
@@ -139,7 +257,7 @@ class Touch:
         try:
             meta = self._meta[device][attr]
         except KeyError:
-            raise TouchError(f'"{device}.{attr}" not found in meta')
+            raise TouchErrorNoData(f'"{device}.{attr}" not found in meta')
         try:
             raw_value = round(value / meta["factor"])
         except KeyError:
@@ -152,144 +270,5 @@ class Touch:
             if result != request:
                 raise TouchError(f"Unknown response to write request: {result}")
         else:
-            logger.warning(f"Cant’t set {request}: read only mode")
+            logger.warning(f"Cant't set {request}: read only mode")
         self._data[device][attr] = raw_value
-
-    def _round(self, dev, attr, value):
-        """Round value with the same precision as the attribute."""
-        try:
-            factor = self._meta[dev][attr]["factor"]
-        except KeyError:
-            logging.warning(f"Rounding is irrelevant for {dev}.{attr}")
-            return value
-        else:
-            return round(value, -math.floor(math.log10(factor)))
-
-    def load_data(self, attribute="all"):
-        """Query attribute or all data from Touch and and cache them."""
-
-        logger.debug(f"Load {attribute} data from Touch")
-        if attribute == "all":
-            q = "all"
-        else:
-            # Look for Touch device and device attribute in dynamic properties
-            for name, device, attr in self._dyn_props:
-                if name == attribute:
-                    q = f"{device}.{attr}"
-                    break
-            else:
-                raise ValueError(
-                    f"Touch object has no loadable attribute '{attribute}'"
-                )
-
-        data = self._request_touch(q)
-        self._data.update(data)
-
-    @property
-    def boiler_fired(self):
-        """Wether boiler fire is on or off."""
-        return self._get("pe1", "L_state") in [1, 2, 3, 4]
-
-    @property
-    def hc_op_mode(self):
-        """Operation mode of the heating system."""
-        return OpMode(self._get("hk1", "mode_auto"))
-
-    @hc_op_mode.setter
-    def hc_op_mode(self, mode):
-        self._set("hk1", "mode_auto", mode.value)
-
-    @property
-    def hc_pumping(self):
-        """Wether the water circulator of the heating circuit is running."""
-        return self._get("hk1", "L_pump") == 1
-
-    #
-    # Dynamically create float properties and their round functions
-    #
-    # List of (property name, Touch device, device attribute, doc)
-    _dyn_props = [
-        ("boiler_flow_t", "pe1", "L_temp_act", "Boiler circuit temperature."),
-        (
-            "boiler_flow_t_set",
-            "pe1",
-            "L_temp_set",
-            "Boiler circuit temperature" + " setpoint.",
-        ),
-        ("hc_flow_t", "hk1", "L_flowtemp_act", "Heating circuit temperature."),
-        (
-            "hc_flow_t_set",
-            "hk1",
-            "L_flowtemp_set",
-            "Heating circuit temperature" + " setpoint.",
-        ),
-        ("room_t", "hk1", "L_roomtemp_act", "Room temperature."),
-        ("room_t_set", "hk1", "temp_heat", "Room temperature setpoint."),
-        (
-            "room_t_set_override",
-            "hk1",
-            "remote_override",
-            "Room temperature " + "setpoint override.",
-        ),
-    ]
-    for name, dev, attr, doc in _dyn_props:
-        # Define getter
-        exec("def fget(self):\n" + f'    return self._get("{dev}", "{attr}")')
-        # Define setter except for read only properties
-        if attr[0:2] == "L_":
-            fset = None
-        else:
-            exec(
-                "def fset(self, value):\n" + f'    self._set("{dev}", "{attr}", value)'
-            )
-        # Create property attribute
-        exec(f"{name} = property(fget, fset, None, doc)")
-        # Create a round function returning the same precision as the attribute
-        exec(
-            "def fround(self, value):\n"
-            + f'    return self._round("{dev}", "{attr}", value)'
-        )
-        exec(f"{name}_round = fround")
-
-    # @property
-    # def room_t(self):
-    #    """ Temperature of the room. """
-    #    return self._get('hk1', 'L_roomtemp_act')
-    #
-    # @property
-    # def room_t_set(self):
-    #    """ Temperature setpoint of the room. """
-    #    return self._get('hk1', 'temp_heat')
-    #
-    # @room_t_set.setter
-    # def room_t_set(self, value):
-    #    self._set('hk1', 'temp_heat', value)
-    #
-    # @property
-    # def boiler_flow_t(self):
-    #    """ Temperature of the flow in the boiler circuit. """
-    #    return self._get('pe1', 'L_temp_act')
-    #
-    # @property
-    # def boiler_flow_t_set(self):
-    #    """ Temperature setpoint of the flow in the boiler circuit. """
-    #    return self._get('pe1', 'L_temp_set')
-    #
-    # @property
-    # def hc_flow_t(self):
-    #    """ Temperature of the flow in the heating circuit. """
-    #    return self._get('hk1', 'L_flowtemp_act')
-    #
-    # @property
-    # def hc_flow_t_set(self):
-    #    """ Temperature setpoint of the flow in the heating circuit. """
-    #    return self._get('hk1', 'L_flowtemp_set')
-    #
-    # @property
-    # def room_t_set_override(self):
-    #    """ Override of the temperature setpoint of the room. """
-    #    return self._get('hk1', 'remote_override')
-    #
-    # @room_t_set_override.setter
-    # def room_t_set_override(self, value):
-    #    self._set('hk1', 'remote_override', value)

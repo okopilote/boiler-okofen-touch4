@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import logging
 from configparser import ConfigParser
-from okopilote.boilers.okofen.touch4 import get_boiler_from_conf
+from okopilote.boilers.okofen.touch4 import from_conf
 
 logging.basicConfig(level=logging.INFO)
 
@@ -16,10 +16,10 @@ conf.add_section("boiler")
 conf.set("boiler", "url", url)
 conf.set("boiler", "password", password)
 conf.set("boiler", "readonly", "no")
-b = get_boiler_from_conf(conf["boiler"])
+b = from_conf(conf["boiler"])
 b.acquire()
 print(f"acquire: {b.touch._data.keys()}")
-for m in ["accept_control", "generating_heat", "delivering_heat", "heat_available"]:
+for m in ["accept_control", "generating_heat", "delivering_heat", "heat_high", "heat_very_high"]:
     print(f"{m}:", getattr(b, m))
 b.force_heating()
 # b.release_heating()
